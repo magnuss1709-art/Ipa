@@ -1,0 +1,45 @@
+name: Build IPA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        run: xcodegen generate
+      - name: Build app with widget
+        run: |
+          xcodebuild -project KundeNotat.xcodeproj \
+            -scheme KundeNotat \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build-widget \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+      - name: Build LiveContainer app (no widget)
+        run: |
+          xcodebuild -project KundeNotat.xcodeproj \
+            -scheme KundeNotatLC \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build-lc \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+      - name: Package IPAs
+        run: |
+          mkdir -p out/widget/Payload out/lc/Payload
+          cp -R build-widget/Build/Products/Release-iphoneos/KundeNotat.app out/widget/Payload/
+          cp -R build-lc/Build/Products/Release-iphoneos/KundeNotatLC.app out/lc/Payload/
+          (cd out/widget && zip -r ../KundeNotat-widget.ipa Payload)
+          (cd out/lc && zip -r ../KundeNotat-LiveContainer.ipa Payload)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KundeNotat-ipas
+          path: |
+            out/KundeNotat-widget.ipa
+            out/KundeNotat-LiveContainer.ipa
