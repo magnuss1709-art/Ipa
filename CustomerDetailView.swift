@@ -3,6 +3,8 @@ import SwiftUI
 struct CustomerDetailView: View {
     @EnvironmentObject private var store: CustomerStore
     let customerID: UUID
+    @State private var newText = ""
+    @State private var newPhotos: [String] = []
 
     private var customer: Customer? {
         store.customers.first { $0.id == customerID }
@@ -35,9 +37,19 @@ struct CustomerDetailView: View {
             Form {
                 Section("Kunde") {
                     TextField("Navn", text: binding(\.name))
+                    TextField("Kontaktperson", text: binding(\.contact))
                     TextField("Adresse", text: binding(\.address))
                     TextField("Telefon", text: binding(\.phone))
                         .keyboardType(.phonePad)
+                    TextField("Email", text: binding(\.email))
+                        .keyboardType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    if !customer.email.isEmpty, let mail = URL(string: "mailto:\(customer.email)") {
+                        Link(destination: mail) {
+                            Label("Send email", systemImage: "envelope")
+                        }
+                    }
                     if let url = mapsURL {
                         Link(destination: url) {
                             Label("Åbn i Kort", systemImage: "map")
@@ -72,6 +84,13 @@ struct CustomerDetailView: View {
                                 }
                             }
                             .buttonStyle(.plain)
+                            if fu.reminderID == nil && !fu.done {
+                                Button("Læg i Påmindelser") {
+                                    store.sendToReminders(customerID: customerID, followUpID: fu.id)
+                                }
+                                .font(.footnote)
+                                .buttonStyle(.borderless)
+                            }
                         }
                         .onDelete { offsets in
                             let sorted = customer.followUps.sorted { $0.due < $1.due }
@@ -82,13 +101,43 @@ struct CustomerDetailView: View {
                     }
                 }
 
+                Section("Tilføj note eller billeder") {
+                    TextField("Skriv note …", text: $newText, axis: .vertical)
+                    if !newPhotos.isEmpty {
+                        PhotoStrip(files: newPhotos) { file in
+                            PhotoStore.delete([file])
+                            newPhotos.removeAll { $0 == file }
+                        }
+                    }
+                    PhotoButtons { newPhotos = PhotoStore.merge(newPhotos, $0) }
+                    Button("Gem tilføjelse") {
+                        store.addNote(customerID: customerID, text: newText, photos: newPhotos)
+                        newText = ""
+                        newPhotos = []
+                    }
+                    .disabled(newText.trimmingCharacters(in: .whitespaces).isEmpty && newPhotos.isEmpty)
+                }
+
                 Section("Notater (nyeste først)") {
                     ForEach(customer.notes.sorted { $0.date > $1.date }) { note in
                         VStack(alignment: .leading, spacing: 6) {
                             Text(Self.dateFormatter.string(from: note.date))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
+                            if let appointment = note.appointment {
+                                Label(appointment, systemImage: "calendar")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            if let address = note.address, address != customer.address {
+                                Label(address, systemImage: "mappin")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                             Text(note.text)
+                            if let photos = note.photos {
+                                PhotoStrip(files: photos)
+                            }
                         }
                         .padding(.vertical, 2)
                     }

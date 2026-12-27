@@ -10,6 +10,7 @@ struct KundeNotatApp: App {
 
     init() {
         ReminderManager.shared.configure()
+        CalendarMatcher.configure()
     }
 
     var body: some Scene {

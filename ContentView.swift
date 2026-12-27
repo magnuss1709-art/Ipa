@@ -2,11 +2,13 @@ import SwiftUI
 
 struct ContentView: View {
     @EnvironmentObject private var store: CustomerStore
+    @State private var showAdd = false
+    @State private var showExport = false
+    @State private var showColleagues = false
     @Binding var showRecorder: Bool
     @State private var search = ""
     @AppStorage("autoStart") private var autoStart = true
-    @AppStorage("useReminders") private var useReminders = ReminderManager.defaultUseReminders
-    @State private var showNotice = false
+    @AppStorage(CalendarMatcher.enabledKey) private var useCalendar = true
 
     private var filtered: [Customer] {
         let sorted = store.customers.sorted { $0.lastActivity > $1.lastActivity }
@@ -14,7 +16,11 @@ struct ContentView: View {
         guard !q.isEmpty else { return sorted }
         return sorted.filter { c in
             c.name.lowercased().contains(q)
-                || c.address.lowercased().contains(q)
+                || c.email.lowercased().contains(q)
+                || c.contact.lowercased().contains(q)
+                || Matching.phone(c.phone, matches: q)
+                || ([c.address] + c.notes.compactMap(\.address) + c.followUps.compactMap(\.address))
+                    .contains { Matching.address($0, matches: q) }
                 || c.notes.contains { $0.text.lowercased().contains(q) }
         }
     }
@@ -24,11 +30,12 @@ struct ContentView: View {
             List {
                 if filtered.isEmpty {
                     ContentUnavailableView(
-                        "Ingen kunder endnu",
+                        search.isEmpty ? "Ingen kunder endnu" : "Ingen resultater",
                         systemImage: "mic.circle",
                         description: Text("Tryk på Optag efter din næste fremvisning.")
                     )
                 }
+                AddressHits(customers: store.customers, query: search)
                 ForEach(filtered) { customer in
                     NavigationLink(value: customer.id) {
                         VStack(alignment: .leading, spacing: 4) {
@@ -62,12 +69,17 @@ struct ContentView: View {
                 }
             }
             .navigationTitle("Kunder")
-            .searchable(text: $search, prompt: "Søg navn, adresse eller notat")
+            .searchable(text: $search, prompt: "Søg navn, adresse, tlf, email")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { showAdd = true } label: { Image(systemName: "plus") }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        Button("Eksportér alt data") { showExport = true }
+                        Button("Kollegaer (ignoreres)") { showColleagues = true }
+                        Toggle("Tjek kalender efter optagelse", isOn: $useCalendar)
                         Toggle("Start optagelse når appen åbnes", isOn: $autoStart)
-                        Toggle("Læg påmindelser i Påmindelser-appen", isOn: $useReminders)
                     } label: {
                         Image(systemName: "gearshape")
                     }
@@ -94,16 +106,16 @@ struct ContentView: View {
         .fullScreenCover(isPresented: $showRecorder) {
             RecordView()
         }
-        .onAppear {
-            if UserDefaults.standard.bool(forKey: ReminderManager.noticeKey) {
-                UserDefaults.standard.set(false, forKey: ReminderManager.noticeKey)
-                showNotice = true
-            }
-        }
-        .alert("Påmindelser-appen", isPresented: $showNotice) {
+        .sheet(isPresented: $showAdd) { AddCustomerView() }
+        .sheet(isPresented: $showExport) { ExportView() }
+        .sheet(isPresented: $showColleagues) { ColleaguesView() }
+        .alert("Opfølgning", isPresented: Binding(
+            get: { store.reminderMessage != nil },
+            set: { if !$0 { store.reminderMessage = nil } }
+        )) {
             Button("OK") {}
         } message: {
-            Text("Adgang til Påmindelser-appen virkede ikke, så den er slået fra. Påmindelser kommer som notifikationer i stedet.")
+            Text(store.reminderMessage ?? "")
         }
     }
 }

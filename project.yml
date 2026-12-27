@@ -29,6 +29,13 @@ targets:
           - StartRecordingIntent.swift
           - FollowUpParser.swift
           - ReminderManager.swift
+          - Matching.swift
+          - CalendarMatcher.swift
+          - SearchResults.swift
+          - Colleagues.swift
+          - Photos.swift
+          - Export.swift
+          - AddCustomerView.swift
     dependencies:
       - target: KundeWidget
     info:
@@ -42,6 +49,10 @@ targets:
         NSSpeechRecognitionUsageDescription: Appen laver dine optagelser om til tekst.
         NSRemindersFullAccessUsageDescription: Appen lægger dine opfølgninger i Påmindelser-appen.
         NSRemindersUsageDescription: Appen lægger dine opfølgninger i Påmindelser-appen.
+        NSCalendarsFullAccessUsageDescription: Appen finder den aftale, du lige har været til.
+        NSCalendarsUsageDescription: Appen finder den aftale, du lige har været til.
+        NSContactsUsageDescription: Appen kobler aftalen sammen med den rigtige kontakt.
+        NSPhotoLibraryUsageDescription: Appen gemmer de billeder, du vælger, på kunden.
         UIBackgroundModes:
           - audio
         UIFileSharingEnabled: true

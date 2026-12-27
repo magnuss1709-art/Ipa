@@ -9,7 +9,7 @@ enum FollowUpParser {
 
     private static let triggerPhrases = [
         "påmind", "påmindelse", "mind mig", "husk mig", "husk at",
-        "følg op", "følge op", "ring tilbage", "ringe tilbage", "tage fat", "tag fat"
+        "følg op", "følge op", "følger op", "opfølgning", "ring tilbage", "ringe tilbage", "tage fat", "tag fat"
     ]
 
     private static let numberWords: [String: Int] = [
@@ -47,9 +47,20 @@ enum FollowUpParser {
 
     static func parse(_ text: String, name: String, address: String, now: Date = Date()) -> Result? {
         let lower = text.lowercased()
+            .replacingOccurrences(of: "om et par ", with: "om 2 ")
         guard triggerPhrases.contains(where: { lower.contains($0) }) else { return nil }
 
         let cal = Calendar.current
+
+        // "om 2 timer" / "om 30 minutter" regnes fra nu.
+        let soon = #"\bom\s+(\d{1,3}|en|to|tre|fire|fem|ti)\s+(timer|time|minutter)\b"#
+        if let g = captures(soon, in: lower), g.count == 2 {
+            let n = Int(g[0]) ?? numberWords[g[0]] ?? 1
+            let due = now.addingTimeInterval(TimeInterval(n * (g[1] == "minutter" ? 60 : 3600)))
+            let kw = keywords(in: text, excluding: [name, address])
+            return Result(date: due, keywords: kw.isEmpty ? "Følg op" : kw)
+        }
+
         let time = findTime(in: lower)
         var day = findDay(in: lower, now: now)
 

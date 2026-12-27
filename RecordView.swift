@@ -10,6 +10,18 @@ struct RecordView: View {
     @State private var stage: Stage = .recording
     @State private var name = ""
     @State private var address = ""
+    @State private var contact = ""
+    @State private var photos: [String] = []
+    @State private var photoMessage: String?
+    @State private var phone = ""
+    @State private var email = ""
+    @State private var suggestions: [AppointmentSuggestion] = []
+    @State private var selectedID: UUID?
+    @State private var choosing = false
+    @State private var calendarMissing = false
+    @State private var spoken = (name: "", address: "", phone: "", email: "")
+    @State private var startedAt = Date()
+    @State private var finishing = false
     @State private var text = ""
     @State private var pulse = false
     @State private var remind = false
@@ -17,8 +29,38 @@ struct RecordView: View {
     @State private var remindKeywords = ""
     @State private var remindDetected = false
 
+    private var reminderTitle: String {
+        let own = remindKeywords.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !own.isEmpty { return own }
+        return ReminderManager.title(name: name.isEmpty ? contact : name, address: address)
+    }
+
     private var existingCustomer: Customer? {
-        store.match(name: name, address: address)
+        store.match(name: name, address: address, phone: phone, email: email)
+    }
+
+    private var selected: AppointmentSuggestion? {
+        suggestions.first { $0.id == selectedID }
+    }
+
+    /// Det indtalte vinder. Kalenderen udfylder det, der mangler.
+    private func applySelection() {
+        func pick(_ said: String, _ calendar: String?) -> String {
+            said.isEmpty ? calendar ?? "" : said
+        }
+        name = pick(spoken.name, selected?.name)
+        address = pick(spoken.address, selected?.address)
+        contact = selected?.contact ?? ""
+        phone = selected.flatMap { $0.phone.isEmpty ? nil : $0.phone } ?? spoken.phone
+        email = pick(spoken.email, selected?.email)
+
+        if let match = existingCustomer {
+            if name.isEmpty { name = match.name }
+            if address.isEmpty { address = match.address }
+            if phone.isEmpty { phone = match.phone }
+            if contact.isEmpty { contact = match.contact }
+            if email.isEmpty { email = match.email }
+        }
     }
 
     private static func tomorrowAtNine() -> Date {
@@ -40,6 +82,7 @@ struct RecordView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Annuller") {
+                        PhotoStore.delete(photos)
                         recorder.cancel()
                         recorder.reset()
                         dismiss()
@@ -47,8 +90,10 @@ struct RecordView: View {
                 }
             }
         }
+        .sheet(isPresented: $choosing) { chooser }
         .task {
             if stage == .recording, !recorder.isRecording {
+                startedAt = Date()
                 await recorder.start()
             }
         }
@@ -92,43 +137,142 @@ struct RecordView: View {
                     .background(Color.red, in: RoundedRectangle(cornerRadius: 16))
                     .foregroundStyle(.white)
             }
+            .disabled(finishing)
             .padding([.horizontal, .bottom])
         }
     }
 
     private func finishRecording() async {
+        finishing = true
         let result = await recorder.stop()
         text = result
 
         let parsed = NoteParser.parse(result)
-        name = parsed.name
-        address = parsed.address
-        if let match = store.match(name: parsed.name, address: parsed.address) {
-            if name.isEmpty { name = match.name }
-            if address.isEmpty { address = match.address }
+        spoken = (parsed.name, parsed.address, Matching.findPhone(in: result), Matching.findEmail(in: result))
+        let found = await CalendarMatcher.suggestions(at: startedAt)
+        suggestions = found.list
+        calendarMissing = found.calendarMissing
+        // Kun ét forslag vælges automatisk. Ellers skal brugeren vælge.
+        selectedID = suggestions.count == 1 ? suggestions.first?.id : nil
+        choosing = suggestions.count > 1
+        applySelection()
+
+        if let seconds = PhotoStore.requestedInterval(in: result) {
+            let recent = await PhotoStore.recent(
+                seconds: seconds, screenshots: !PhotoStore.excludesScreenshots(in: result))
+            photos = recent.files
+            photoMessage = recent.message
         }
 
         if let followUp = FollowUpParser.parse(result, name: name, address: address) {
             remind = true
             remindDetected = true
             remindDate = followUp.date
-            remindKeywords = followUp.keywords
+            remindKeywords = ""
         } else {
             remind = false
             remindDetected = false
             remindDate = Self.tomorrowAtNine()
-            remindKeywords = FollowUpParser.keywords(in: result, excluding: [name, address])
+            remindKeywords = ""
         }
         stage = .review
     }
 
+    private var chooser: some View {
+        NavigationStack {
+            List {
+                ForEach(suggestions) { s in
+                    Button {
+                        selectedID = s.id
+                        applySelection()
+                        choosing = false
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(s.label).font(.headline)
+                            if !s.phone.isEmpty {
+                                Text(s.phone).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            if !s.address.isEmpty {
+                                Text(s.address).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                Button("Ingen af dem") { choosing = false }
+            }
+            .navigationTitle("Vælg aftale")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .interactiveDismissDisabled()
+    }
+
+    @ViewBuilder
+    private var calendarSection: some View {
+        if calendarMissing {
+            Section {
+                Text("Kalenderen \(CalendarMatcher.calendarName) under \(CalendarMatcher.accountName) blev ikke fundet.")
+                    .foregroundStyle(.orange)
+            }
+        }
+        if !suggestions.isEmpty {
+            Section {
+                Picker("Aftale", selection: $selectedID) {
+                    Text("Ingen").tag(UUID?.none)
+                    ForEach(suggestions) { s in
+                        Text(s.label).tag(UUID?.some(s.id))
+                    }
+                }
+                .pickerStyle(.navigationLink)
+                .onChange(of: selectedID) { applySelection() }
+
+                if let s = selected {
+                    Button("Brug aftalens oplysninger") {
+                        if !s.name.isEmpty { name = s.name }
+                        if !s.contact.isEmpty { contact = s.contact }
+                        if !s.address.isEmpty { address = s.address }
+                        if !s.phone.isEmpty { phone = s.phone }
+                        if !s.email.isEmpty { email = s.email }
+                    }
+                }
+            } header: {
+                Text("Fra kalenderen")
+            } footer: {
+                Text("Tjek at det er den rigtige aftale og person, før du gemmer.")
+            }
+        }
+    }
+
+    private var photoSection: some View {
+        Section("Billeder (\(photos.count))") {
+            if !photos.isEmpty {
+                PhotoStrip(files: photos) { file in
+                    PhotoStore.delete([file])
+                    photos.removeAll { $0 == file }
+                }
+            }
+            PhotoButtons { photos = PhotoStore.merge(photos, $0) }
+            if let photoMessage {
+                Text(photoMessage).font(.footnote).foregroundStyle(.orange)
+            }
+        }
+    }
+
     private var reviewBody: some View {
         Form {
+            calendarSection
+
             Section("Kunde") {
                 TextField("Navn", text: $name)
                     .textContentType(.name)
+                TextField("Kontaktperson", text: $contact)
                 TextField("Adresse", text: $address)
                     .textContentType(.fullStreetAddress)
+                TextField("Telefon", text: $phone)
+                    .keyboardType(.phonePad)
+                TextField("Email", text: $email)
+                    .keyboardType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
                 if let existing = existingCustomer {
                     Label(
                         "Findes allerede: \(existing.name). Notatet tilføjes.",
@@ -148,16 +292,19 @@ struct RecordView: View {
                         displayedComponents: [.date, .hourAndMinute]
                     )
                     .environment(\.locale, Locale(identifier: "da_DK"))
-                    TextField("Stikord", text: $remindKeywords, axis: .vertical)
+                    LabeledContent("Titel", value: reminderTitle)
+                    TextField("Skriv evt. en anden titel", text: $remindKeywords, axis: .vertical)
                         .lineLimit(1...4)
                 }
             } header: {
                 Text("Påmindelse")
             } footer: {
                 if remindDetected {
-                    Text("Fundet i din optagelse. Ret tidspunkt og stikord, hvis noget er forkert.")
+                    Text("Fundet i din optagelse. Ret tidspunkt og titel, hvis noget er forkert.")
                 }
             }
+
+            photoSection
 
             Section("Notat") {
                 TextEditor(text: $text)
@@ -169,21 +316,30 @@ struct RecordView: View {
                     let draft: FollowUpDraft? = remind
                         ? FollowUpDraft(
                             due: remindDate,
-                            keywords: remindKeywords.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                ? "Følg op"
-                                : remindKeywords
+                            keywords: reminderTitle
                         )
                         : nil
-                    store.save(name: name, address: address, text: text, followUp: draft)
+                    store.save(
+                        name: name,
+                        address: address,
+                        phone: phone,
+                        email: email,
+                        contact: contact,
+                        appointment: selected?.title,
+                        text: text,
+                        followUp: draft,
+                        photos: photos
+                    )
                     recorder.reset()
                     dismiss()
                 } label: {
                     Label("Gem notat", systemImage: "checkmark.circle.fill")
                         .frame(maxWidth: .infinity)
                 }
-                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photos.isEmpty)
 
                 Button(role: .destructive) {
+                    PhotoStore.delete(photos)
                     recorder.reset()
                     dismiss()
                 } label: {
